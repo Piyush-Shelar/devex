@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   LayoutDashboard,
   Network,
@@ -1494,7 +1494,8 @@ function EnvDriftView({ user, envConfig, setEnvConfig, envChecks, setEnvChecks, 
   const [checkResult,   setCheckResult]   = useState(null);
 
   // ── Section 3 state: Git enforcement stream ───────────────────────────────
-  const [streamFilter, setStreamFilter] = useState('all'); // 'all' | 'drift' | 'pass'
+  const [streamFilter,   setStreamFilter]   = useState('all'); // 'all' | 'drift' | 'pass'
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
 
   // Sync textarea with config loaded from DB
   useEffect(() => {
@@ -1507,6 +1508,17 @@ function EnvDriftView({ user, envConfig, setEnvConfig, envChecks, setEnvChecks, 
     const t = setTimeout(() => setToast(''), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Auto-refresh enforcement stream every 15 s so real git hook events appear
+  useEffect(() => {
+    const id = setInterval(async () => {
+      try {
+        const fresh = await envDriftAPI.getChecks();
+        setEnvChecks(fresh);
+      } catch (_) {}
+    }, 15000);
+    return () => clearInterval(id);
+  }, []);
 
   // ── Derived values ─────────────────────────────────────────────────────────
   const anyDrift    = envChecks.some(c => c.status === 'drift');
@@ -1833,10 +1845,11 @@ function EnvDriftView({ user, envConfig, setEnvConfig, envChecks, setEnvChecks, 
               <div className="w-9 h-9 rounded-lg bg-slate-700 flex items-center justify-center">
                 <Terminal className="w-4 h-4 text-white" />
               </div>
-              <div>
-                <h3 className="font-extrabold text-slate-800 text-sm tracking-tight uppercase leading-none">Submit to Enforcement Log</h3>
-                <p className="text-[10px] text-slate-400 font-bold uppercase mt-0.5">Records check to MongoDB · Triggers git stream alert</p>
+              <div className="flex-1">
+                <h3 className="font-extrabold text-slate-800 text-sm tracking-tight uppercase leading-none">Manual Submit to Enforcement Log</h3>
+                <p className="text-[10px] text-slate-400 font-bold uppercase mt-0.5">Simulate a git commit check · Records to MongoDB</p>
               </div>
+              <span className="text-[9px] font-bold text-blue-600 bg-blue-50 border border-blue-200 px-2 py-1 rounded-full uppercase">Manual</span>
             </div>
             <form onSubmit={handleRunCheck} className="p-6 flex flex-col gap-4">
               <div className="grid grid-cols-2 gap-3">
@@ -1924,23 +1937,39 @@ function EnvDriftView({ user, envConfig, setEnvConfig, envChecks, setEnvChecks, 
 
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
           {/* Stream header */}
-          <div className="px-6 py-4 border-b border-slate-200 bg-slate-900 flex items-center gap-4">
-            <div className="w-9 h-9 rounded-lg bg-red-600/20 border border-red-500/30 flex items-center justify-center">
+          <div className="px-6 py-4 border-b border-slate-200 bg-slate-900 flex items-center gap-4 flex-wrap">
+            <div className="w-9 h-9 rounded-lg bg-red-600/20 border border-red-500/30 flex items-center justify-center flex-shrink-0">
               <Terminal className="w-4 h-4 text-red-400" />
             </div>
-            <div className="flex-1">
-              <div className="flex items-center gap-2">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h3 className="font-extrabold text-white text-sm tracking-tight">Local Git Enforcement Stream</h3>
                 {anyDrift && (
                   <span className="text-[9px] font-black text-red-300 bg-red-600/20 border border-red-500/30 px-2 py-0.5 rounded-full uppercase tracking-wider animate-pulse">
                     ● LIVE
                   </span>
                 )}
+                <span className="flex items-center gap-1 text-[9px] font-bold text-slate-500 ml-1">
+                  <span className="w-1 h-1 rounded-full bg-emerald-500 animate-pulse" />
+                  Auto-refreshes every 15s
+                </span>
               </div>
               <p className="text-[10px] text-slate-400 font-semibold mt-0.5">
-                Realtime feed of git pre-commit hook enforcement events from developer machines
+                Real git pre-commit hook events from developer machines · manual submissions below
               </p>
             </div>
+            {/* Setup Guide button */}
+            <button
+              onClick={() => setShowSetupGuide(g => !g)}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[10px] font-extrabold uppercase tracking-wide border transition-all ${
+                showSetupGuide
+                  ? 'bg-blue-600 text-white border-blue-500'
+                  : 'bg-slate-800 text-blue-400 border-blue-500/30 hover:bg-blue-600/20'
+              }`}
+            >
+              <GitBranch className="w-3 h-3" />
+              {showSetupGuide ? 'Hide' : 'Install Hook'}
+            </button>
             {/* Filter tabs */}
             <div className="flex items-center gap-1 bg-slate-800 rounded-lg p-1">
               {[
@@ -1966,12 +1995,87 @@ function EnvDriftView({ user, envConfig, setEnvConfig, envChecks, setEnvChecks, 
             )}
           </div>
 
+          {/* ── SETUP GUIDE ACCORDION ──────────────────────────────────────── */}
+          {showSetupGuide && (
+            <div className="border-b border-slate-800 bg-slate-900 px-6 py-5">
+              <div className="flex items-center gap-2 mb-4">
+                <div className="w-7 h-7 rounded-md bg-blue-600/30 border border-blue-500/30 flex items-center justify-center">
+                  <GitBranch className="w-3.5 h-3.5 text-blue-400" />
+                </div>
+                <span className="text-xs font-extrabold text-blue-300 uppercase tracking-wider">Git Pre-commit Hook — Developer Setup Guide</span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {/* Step 1 */}
+                <div className="bg-slate-800 rounded-xl p-4 border border-slate-700">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[9px] font-black flex items-center justify-center flex-shrink-0">1</span>
+                    <span className="text-[11px] font-extrabold text-white uppercase">One-time Auth</span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 mb-3">Run setup once per machine to save your credentials</p>
+                  <div className="bg-slate-950 rounded-lg p-3 border border-slate-700">
+                    <pre className="text-[11px] font-mono text-emerald-400 whitespace-pre-wrap">{`node devex-hook/devex-setup.js`}</pre>
+                  </div>
+                  <p className="text-[9px] text-slate-500 mt-2">Saves token to ~/.devex-config.json</p>
+                </div>
+
+                {/* Step 2 */}
+                <div className="bg-slate-800 rounded-xl p-4 border border-slate-700">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[9px] font-black flex items-center justify-center flex-shrink-0">2</span>
+                    <span className="text-[11px] font-extrabold text-white uppercase">Install Hook</span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 mb-3">Copy hook into your repo (once per repo)</p>
+                  <div className="bg-slate-950 rounded-lg p-3 border border-slate-700 mb-2">
+                    <div className="text-[9px] font-bold text-blue-400 uppercase mb-1">Mac / Linux</div>
+                    <pre className="text-[10px] font-mono text-emerald-400 whitespace-pre-wrap">{`cp devex-hook/devex-preflight.js .git/hooks/pre-commit
+chmod +x .git/hooks/pre-commit`}</pre>
+                  </div>
+                  <div className="bg-slate-950 rounded-lg p-3 border border-slate-700">
+                    <div className="text-[9px] font-bold text-yellow-400 uppercase mb-1">Windows (PowerShell)</div>
+                    <pre className="text-[10px] font-mono text-emerald-400 whitespace-pre-wrap">{`Copy-Item devex-hook\devex-preflight.js .git\hooks\pre-commit`}</pre>
+                  </div>
+                </div>
+
+                {/* Step 3 — what happens */}
+                <div className="bg-slate-800 rounded-xl p-4 border border-slate-700">
+                  <div className="flex items-center gap-2 mb-3">
+                    <span className="w-5 h-5 rounded-full bg-blue-600 text-white text-[9px] font-black flex items-center justify-center flex-shrink-0">3</span>
+                    <span className="text-[11px] font-extrabold text-white uppercase">How it works</span>
+                  </div>
+                  <div className="flex flex-col gap-2 text-[10px]">
+                    {[
+                      { icon: '1.', text: 'You run git commit in any IDE terminal', color: 'text-slate-300' },
+                      { icon: '2.', text: 'Hook auto-detects Node, Java, Python versions', color: 'text-slate-300' },
+                      { icon: '3.', text: 'Sends check to DevEx API → compared with System Outline in MongoDB', color: 'text-slate-300' },
+                      { icon: '✓', text: 'PASS: commit proceeds normally', color: 'text-emerald-400' },
+                      { icon: '⛔', text: 'DRIFT: commit is blocked + alert appears here', color: 'text-red-400' },
+                    ].map((item, i) => (
+                      <div key={i} className="flex gap-2">
+                        <span className={`font-extrabold flex-shrink-0 ${item.color}`}>{item.icon}</span>
+                        <span className={item.color}>{item.text}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 bg-slate-950 rounded-lg p-2.5 border border-slate-700">
+                    <pre className="text-[10px] font-mono text-blue-400">{`git commit -m "feat: my update"
+→ DevEx pre-flight check…
+⛔ BLOCKED — node v21 ≠ required &lt;21`}</pre>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Stream body */}
           {streamItems.length === 0 ? (
             <div className="bg-slate-950 py-20 flex flex-col items-center">
               <Terminal className="w-10 h-10 text-slate-700 mb-3 stroke-1" />
               <p className="text-xs font-bold text-slate-600 uppercase tracking-wide">No enforcement events recorded yet</p>
-              <p className="text-[10px] text-slate-700 font-semibold mt-1">Events appear here when developers run pre-flight checks</p>
+              <p className="text-[10px] text-slate-700 font-semibold mt-1">Events appear here when developers run git commit with the hook installed</p>
+              <button onClick={() => setShowSetupGuide(true)} className="mt-4 flex items-center gap-1.5 px-4 py-2 bg-blue-600/20 border border-blue-500/30 text-blue-400 text-[10px] font-extrabold uppercase rounded-lg hover:bg-blue-600/30 transition-all">
+                <GitBranch className="w-3 h-3" />View Hook Setup Guide
+              </button>
             </div>
           ) : (
             <div className="bg-slate-950 divide-y divide-slate-800/50">
@@ -2119,6 +2223,7 @@ function EnvDriftView({ user, envConfig, setEnvConfig, envChecks, setEnvChecks, 
               })}
             </div>
           )}
+
         </div>
       </div>
 
