@@ -2,8 +2,7 @@
 /**
  * ╔══════════════════════════════════════════════════════════════╗
  *  DevEx Hub — CLI One-Time Setup
- *  Authenticates with the DevEx Hub API and saves your JWT token
- *  to ~/.devex-config.json so the pre-commit hook can use it.
+ *  Authenticates, saves your token, and installs the git hook.
  * ╚══════════════════════════════════════════════════════════════╝
  *
  * Usage:  node devex-hook/devex-setup.js
@@ -18,8 +17,10 @@ const fs       = require('fs');
 const path     = require('path');
 const os       = require('os');
 
-const CONFIG_FILE = path.join(os.homedir(), '.devex-config.json');
-const API_BASE    = process.env.DEVEX_API_URL || 'http://localhost:5000';
+const CONFIG_FILE  = path.join(os.homedir(), '.devex-config.json');
+const API_BASE     = process.env.DEVEX_API_URL || 'http://localhost:5000';
+// Absolute path to the .cjs runner — always CommonJS regardless of package.json
+const PREFLIGHT    = path.resolve(__dirname, 'devex-preflight.cjs');
 
 const C = {
   reset:  '\x1b[0m',
@@ -32,6 +33,7 @@ const C = {
   cyan:   '\x1b[36m',
 };
 
+// ── Helpers ──────────────────────────────────────────────────────────────────
 function post(url, payload) {
   return new Promise((resolve, reject) => {
     const body    = JSON.stringify(payload);
@@ -62,29 +64,39 @@ function post(url, payload) {
   });
 }
 
+/** Walk up from `dir` until we find a .git folder, return its path or null */
+function findGitDir(dir) {
+  const candidate = path.join(dir, '.git');
+  if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+    return candidate;
+  }
+  const parent = path.dirname(dir);
+  if (parent === dir) return null;   // reached filesystem root
+  return findGitDir(parent);
+}
+
+// ── Main ─────────────────────────────────────────────────────────────────────
 async function main() {
   console.log('');
   console.log(`${C.bold}${C.blue}╔══════════════════════════════════════════════╗${C.reset}`);
   console.log(`${C.bold}${C.blue}║  DevEx Hub — Pre-commit Hook Setup           ║${C.reset}`);
   console.log(`${C.bold}${C.blue}╚══════════════════════════════════════════════╝${C.reset}`);
   console.log('');
-  console.log(`  This saves your credentials so the pre-commit hook can`);
-  console.log(`  automatically validate your environment on every git commit.\n`);
+  console.log(`  Authenticates you with the DevEx Hub API and installs`);
+  console.log(`  the git pre-commit hook into this repository.\n`);
 
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const rl  = readline.createInterface({ input: process.stdin, output: process.stdout });
   const ask = (q) => new Promise((r) => rl.question(q, r));
 
-  let apiBase = await ask(`  API URL  [${API_BASE}]: `);
-  apiBase = apiBase.trim() || API_BASE;
-
+  // ── Gather inputs ──────────────────────────────────────────────────────────
+  let apiBase = (await ask(`  API URL  [${API_BASE}]: `)).trim() || API_BASE;
   const username = (await ask('  Username : ')).trim();
   const password = (await ask('  Password : ')).trim();
-
-  let projectDefault = path.basename(process.cwd());
+  const projectDefault = path.basename(process.cwd());
   const project = (await ask(`  Project  [${projectDefault}]: `)).trim() || projectDefault;
-
   rl.close();
 
+  // ── Authenticate ───────────────────────────────────────────────────────────
   console.log(`\n  ${C.dim}Authenticating with DevEx Hub…${C.reset}`);
 
   let response;
@@ -93,7 +105,7 @@ async function main() {
   } catch (err) {
     console.error(`\n${C.red}  ✗ Cannot reach API at ${apiBase}${C.reset}`);
     console.error(`    ${err.message}`);
-    console.error(`\n  Make sure the DevEx Hub backend is running (npm start in /backend)\n`);
+    console.error(`\n  Make sure the backend is running:  cd backend && node index.js\n`);
     process.exit(1);
   }
 
@@ -105,6 +117,7 @@ async function main() {
 
   const { token, user } = response.body;
 
+  // ── Save config ────────────────────────────────────────────────────────────
   const config = {
     token,
     username:  user?.username || username,
@@ -120,22 +133,53 @@ async function main() {
 
   console.log('');
   console.log(`${C.green}${C.bold}  ✓ Authentication successful!${C.reset}`);
-  console.log(`${C.green}  ✓ Saved to: ${CONFIG_FILE}${C.reset}`);
+  console.log(`${C.green}  ✓ Credentials saved to: ${CONFIG_FILE}${C.reset}`);
   console.log('');
   console.log(`  ${C.bold}Logged in as:${C.reset}  ${config.name} (@${config.username}) [${config.role}]`);
   console.log(`  ${C.bold}Project:${C.reset}       ${config.project}`);
   console.log(`  ${C.bold}Machine:${C.reset}       ${config.machine}`);
+
+  // ── Auto-install the git hook ──────────────────────────────────────────────
   console.log('');
-  console.log(`${C.bold}  ─── Install the pre-commit hook into your repo ───${C.reset}`);
+  console.log(`${C.bold}  ─── Installing git pre-commit hook ───${C.reset}`);
+
+  const gitDir = findGitDir(process.cwd());
+
+  if (!gitDir) {
+    console.log(`\n${C.yellow}  ⚠ No .git directory found in this folder or its parents.${C.reset}`);
+    console.log(`  Run this script from inside a git repository.\n`);
+    process.exit(0);
+  }
+
+  // The hook is a small shell script that calls our .cjs runner.
+  // Using a shell wrapper means the .cjs file keeps its extension
+  // and is always treated as CommonJS by Node.js.
+  const hooksDir = path.join(gitDir, 'hooks');
+  if (!fs.existsSync(hooksDir)) fs.mkdirSync(hooksDir, { recursive: true });
+
+  const hookPath   = path.join(hooksDir, 'pre-commit');
+  // Use forward slashes so Git Bash on Windows can read the path
+  const scriptPath = PREFLIGHT.replace(/\\/g, '/');
+
+  const hookContent = [
+    '#!/bin/sh',
+    '# DevEx Hub — Environment Guardian (auto-installed by devex-setup.js)',
+    `node "${scriptPath}"`,
+    '',
+  ].join('\n');
+
+  fs.writeFileSync(hookPath, hookContent, { encoding: 'utf8' });
+
+  // Make executable on Mac/Linux (no-op on Windows, Git reads it anyway)
+  try { fs.chmodSync(hookPath, 0o755); } catch (_) {}
+
+  console.log(`${C.green}  ✓ Hook installed: ${hookPath}${C.reset}`);
   console.log('');
-  console.log(`  ${C.cyan}Mac / Linux:${C.reset}`);
-  console.log(`    cp devex-hook/devex-preflight.js .git/hooks/pre-commit`);
-  console.log(`    chmod +x .git/hooks/pre-commit`);
+  console.log(`${C.bold}${C.green}  All done! Try it:${C.reset}`);
+  console.log(`  git commit --allow-empty -m "test: devex hook"`);
   console.log('');
-  console.log(`  ${C.cyan}Windows (PowerShell):${C.reset}`);
-  console.log(`    Copy-Item devex-hook\\devex-preflight.js .git\\hooks\\pre-commit`);
-  console.log('');
-  console.log(`  ${C.bold}Test it now:${C.reset}  git commit --allow-empty -m "test: devex hook"`);
+  console.log(`  ${C.green}✓ Pass${C.reset}  → commit proceeds normally`);
+  console.log(`  ${C.red}⛔ Drift${C.reset} → commit is blocked, alert appears in DevEx Dashboard`);
   console.log('');
 }
 
