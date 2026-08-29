@@ -25,6 +25,7 @@
  */
 
 'use strict';
+require('dotenv').config(); // loads backend/.env → GEMINI_API_KEY, etc.
 
 // =============================================================================
 // GOOGLE DNS OVERRIDE
@@ -52,14 +53,17 @@ const jwt        = require('jsonwebtoken');
 const bcrypt     = require('bcryptjs');
 const multer     = require('multer');
 const { MongoClient, ObjectId } = require('mongodb');
+const mongoose      = require('mongoose');
+const docSyncRouter = require('./routes/docSync');
+const graphRouter   = require('./routes/graph');
 
 // =============================================================================
 // CONFIGURATION  – fill MONGO_URI with your Atlas connection string
 // =============================================================================
-const MONGO_URI   = "mongodb+srv://piyushshelar10_db_user:TpPNlDcBAK72B2jU@cluster0.4ibuzfk.mongodb.net/?appName=Cluster0";           // <-- paste your MongoDB Atlas URI here
+const MONGO_URI=process.env.MONGO_URI;           // <-- paste your MongoDB Atlas URI here
 const DB_NAME     = 'devex_hub';
-const JWT_SECRET  = 'devex_hub_super_secret_key_change_in_production';
-const PORT        = 5000;
+const JWT_SECRET  = process.env.JWT_SECRET;
+const PORT        = process.env.PORT || 5000;
 
 // =============================================================================
 // EXPRESS + MULTER SETUP
@@ -67,8 +71,14 @@ const PORT        = 5000;
 const app    = express();
 const upload = multer({ storage: multer.memoryStorage() }); // files stored in memory then base64'd
 
-app.use(cors({ origin: 'http://localhost:5173', credentials: true }));
+app.use(cors({ origin: process.env.CORS_ORIGIN || 'http://localhost:5173' }));
 app.use(express.json({ limit: '20mb' }));
+
+// ── Doc Sync AI routes (no auth required for hook payloads) ──────────────────
+app.use('/api/docs', docSyncRouter);
+
+// ── Dependency Graph & Impact Analyzer routes ─────────────────────────────────
+app.use('/api/graph', graphRouter);
 
 // =============================================================================
 // MONGODB CLIENT – single shared client instance
@@ -101,6 +111,14 @@ async function connectDB() {
   // Ping the deployment to confirm the connection is live
   await db.command({ ping: 1 });
   console.log(`✅  Connected to MongoDB Atlas — database: ${DB_NAME}`);
+
+  // Connect Mongoose (same Atlas URI) for DocDriftLog, GraphTopology, CommitImpact schemas
+  await mongoose.connect(MONGO_URI, { dbName: DB_NAME, family: 4 });
+  // Ensure models are registered (importing them registers the schema)
+  require('./models/DocDriftLog');
+  require('./models/GraphTopology');
+  require('./models/CommitImpact');
+  console.log('✅  Mongoose connected — DocDriftLog, GraphTopology, CommitImpact schemas ready');
 
   // Ensure unique index on username
   await db.collection('users').createIndex({ username: 1 }, { unique: true });

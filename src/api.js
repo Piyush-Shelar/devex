@@ -5,7 +5,7 @@
  * All API calls go to http://localhost:5000/api/...
  */
 
-const BASE_URL = 'http://localhost:5000/api';
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:9000/api';
 
 function getToken() {
   return localStorage.getItem('devex_token');
@@ -124,3 +124,48 @@ export const envDriftAPI = {
   deleteCheck:    (id)      => apiFetch(`/env/checks/${id}`, { method: 'DELETE' }),
   clearAllChecks: ()        => apiFetch('/env/checks', { method: 'DELETE' }),
 };
+
+// ── Doc Sync (AI Documentation Drift) ────────────────────────────────────────
+export const docSyncAPI = {
+  /** Fetch the most recent drift log for a project */
+  getLatest:     (projectId)                  => apiFetch(`/docs/latest/${projectId}`),
+
+  /** Fetch last 20 drift logs for a project */
+  getHistory:    (projectId)                  => apiFetch(`/docs/history/${projectId}`),
+
+  /** Trigger a server-side git diff + Gemini analysis (manual UI button) */
+  triggerCheck:  (projectId, author)          =>
+    apiFetch('/docs/trigger-check', {
+      method: 'POST',
+      body: JSON.stringify({ projectId, author }),
+    }),
+
+  /** Save updated README content and mark the drift log as Resolved */
+  updateReadme:  (projectId, updatedReadme, logId) =>
+    apiFetch('/docs/update-readme', {
+      method: 'PUT',
+      body: JSON.stringify({ projectId, updatedReadme, logId }),
+    }),
+
+  /** Dismiss a drift log as a false positive */
+  dismiss:       (logId)                      => apiFetch(`/docs/dismiss/${logId}`, { method: 'PUT' }),
+};
+
+// ── Dependency Graph & Impact Analyzer ────────────────────────────────────────
+export const graphAPI = {
+  /** Get (or auto-build) the scanned node/edge topology */
+  getTopology:   (projectId = 'devex-hub') => apiFetch(`/graph/topology?projectId=${projectId}`),
+
+  /** Force a fresh project file scan and rebuild the graph */
+  build:         (projectId = 'devex-hub') => apiFetch('/graph/build', { method: 'POST', body: JSON.stringify({ projectId }) }),
+
+  /** Get last 20 commit impact records (UI shape) */
+  getCommits:    (projectId = 'devex-hub') => apiFetch(`/graph/commits?projectId=${projectId}`),
+
+  /** Get real git diff text for the AST diff panel */
+  getDiff:       (hash)                    => apiFetch(`/graph/diff/${hash}`),
+
+  /** Run full scan: git log → new commits → Groq AI analysis */
+  triggerScan:   (projectId = 'devex-hub') => apiFetch('/graph/trigger-scan', { method: 'POST', body: JSON.stringify({ projectId }) }),
+};
+

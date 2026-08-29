@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   LayoutDashboard,
   Network,
@@ -40,6 +40,14 @@ import {
   AlertOctagon,
   Bell,
   Search,
+  Sparkles,
+  FileCode2,
+  GitPullRequest,
+  BookOpen,
+  Eye,
+  TrendingDown,
+  CheckCheck,
+  Cpu,
 } from 'lucide-react';
 import {
   authAPI,
@@ -51,6 +59,8 @@ import {
   activitiesAPI,
   deadlinesAPI,
   envDriftAPI,
+  docSyncAPI,
+  graphAPI,
 } from './api';
 
 // =============================================================================
@@ -167,6 +177,7 @@ export default function App() {
               { id: 'chat',       label: 'Team Chat & Files',   icon: <MessageSquare className="w-4 h-4" /> },
               { id: 'drift',      label: 'Environment Drift',   icon: <ShieldAlert className="w-4 h-4" />, badge: envChecks.some(c => c.status === 'drift') ? 'ALERT' : 'NEW', badgeColor: envChecks.some(c => c.status === 'drift') ? 'bg-red-500/20 text-red-400' : null },
               { id: 'depgraph',   label: 'Impact Analyzer',     icon: <Share2 className="w-4 h-4" />, badge: 'NEW', badgeColor: 'bg-violet-500/20 text-violet-400' },
+              { id: 'docsync',    label: 'Doc Sync Sentinel',    icon: <Sparkles className="w-4 h-4" />, badge: 'AI', badgeColor: 'bg-amber-500/20 text-amber-400' },
             ].map(({ id, label, icon, badge, badgeColor, lock }) => (
               <button
                 key={id}
@@ -226,6 +237,7 @@ export default function App() {
               {activeTab === 'chat'      && 'Team Collaboration Hub'}
               {activeTab === 'drift'     && 'Environment Drift Monitor'}
               {activeTab === 'depgraph'  && 'Microservice Dependency Graph & Impact Analyzer'}
+              {activeTab === 'docsync'   && 'AI Doc-to-Code Sync Checker — Knowledge Rot Sentinel'}
             </h2>
             <div className="flex items-center gap-1.5 px-2.5 py-1 bg-slate-100 border border-slate-200 rounded text-xs font-bold text-slate-600">
               <Code className="w-3.5 h-3.5 text-slate-500" /><span>main branch</span>
@@ -285,6 +297,9 @@ export default function App() {
           )}
           {activeTab === 'depgraph' && (
             <DependencyGraphView user={userSession} onEventLog={logEvent} />
+          )}
+          {activeTab === 'docsync' && (
+            <DocSyncSentinelView user={userSession} onEventLog={logEvent} />
           )}
         </div>
       </main>
@@ -2257,121 +2272,6 @@ const NODE_H = 134;
 const CANVAS_W = 1560;
 const CANVAS_H = 840;
 
-// ─── Live node data (enriched with endpoints / schema fields) ─────────────────
-const LIVE_NODES = [
-  {
-    id: 'user-schema', label: 'User Schema', techBadge: 'MongoDB Atlas',
-    typeClr: '#10b981', x: 40, y: 100, owner: 'Piyush Shelar', kind: 'schema',
-    file: 'models/User.js',
-    items: ['_id: ObjectId', 'email: String', 'name: String', 'role: Enum', 'passwordHash: String', 'paymentToken: String'],
-  },
-  {
-    id: 'order-schema', label: 'Order Schema', techBadge: 'MongoDB Atlas',
-    typeClr: '#10b981', x: 40, y: 380, owner: 'Bob Johnson', kind: 'schema',
-    file: 'models/Order.js',
-    items: ['_id: ObjectId', 'userId: Ref<User>', 'items: Array', 'totalAmount: Number', 'status: Enum'],
-  },
-  {
-    id: 'product-schema', label: 'Product Schema', techBadge: 'MongoDB Atlas',
-    typeClr: '#10b981', x: 40, y: 640, owner: 'Carlos Dev', kind: 'schema',
-    file: 'models/Product.js',
-    items: ['_id: ObjectId', 'name: String', 'price: Number', 'stock: Number', 'categoryId: Ref'],
-  },
-  {
-    id: 'auth-service', label: 'Auth Gateway', techBadge: 'Node.js Express',
-    typeClr: '#3b82f6', x: 360, y: 40, owner: 'Piyush Shelar', kind: 'service',
-    file: 'services/AuthService.js',
-    items: ['POST /api/v1/auth', 'POST /api/v1/signup', 'GET  /api/v1/verify', 'DELETE /api/v1/logout'],
-  },
-  {
-    id: 'order-service', label: 'Order Processing', techBadge: 'Java Spring',
-    typeClr: '#f97316', x: 360, y: 300, owner: 'Carlos Dev', kind: 'service',
-    file: 'services/OrderController.java',
-    items: ['POST /api/order/create', 'GET  /api/order/:id', 'PUT  /api/order/status', 'DELETE /api/order/:id'],
-  },
-  {
-    id: 'inventory-svc', label: 'Inventory Service', techBadge: 'Node.js Express',
-    typeClr: '#3b82f6', x: 360, y: 570, owner: 'Diana Eng', kind: 'service',
-    file: 'services/InventoryService.js',
-    items: ['GET  /api/stock', 'PUT  /api/stock/:id', 'POST /api/stock/reserve'],
-  },
-  {
-    id: 'payment-svc', label: 'Payment Service', techBadge: 'Java Spring',
-    typeClr: '#f97316', x: 680, y: 150, owner: 'Bob Johnson', kind: 'service',
-    file: 'services/PaymentGateway.java',
-    items: ['POST /api/payment/init', 'POST /api/payment/confirm', 'GET  /api/payment/:id'],
-  },
-  {
-    id: 'notif-svc', label: 'Notification Hub', techBadge: 'Node.js Express',
-    typeClr: '#3b82f6', x: 680, y: 430, owner: 'Diana Eng', kind: 'service',
-    file: 'services/NotificationService.js',
-    items: ['POST /api/notify/email', 'POST /api/notify/sms', 'POST /api/notify/push'],
-  },
-  {
-    id: 'api-gateway', label: 'API Gateway', techBadge: 'Express Controller',
-    typeClr: '#8b5cf6', x: 990, y: 250, owner: 'Piyush Shelar', kind: 'gateway',
-    file: 'gateway/index.js',
-    items: ['JWT Middleware', 'Rate Limiting', 'Route Aggregation', 'CORS Handler'],
-  },
-  {
-    id: 'frontend-app', label: 'Frontend Dashboard', techBadge: 'React + Vite',
-    typeClr: '#06b6d4', x: 1290, y: 110, owner: 'Eve Frontend', kind: 'client',
-    file: 'src/App.jsx',
-    items: ['Admin Panel', 'User Dashboard', 'Analytics View'],
-  },
-  {
-    id: 'mobile-client', label: 'Mobile Client', techBadge: 'React Native',
-    typeClr: '#06b6d4', x: 1290, y: 390, owner: 'Frank Mobile', kind: 'client',
-    file: 'mobile/App.tsx',
-    items: ['iOS App', 'Android App', 'Push Notification Handler'],
-  },
-];
-
-// ─── Live edge data (HTTP bindings + field imports) ──────────────────────────
-const LIVE_EDGES = [
-  { id: 'e1',  from: 'user-schema',    to: 'auth-service',  label: 'Imports: email, role',          binding: 'field-import' },
-  { id: 'e2',  from: 'user-schema',    to: 'order-service', label: 'Imports: _id, paymentToken',     binding: 'field-import' },
-  { id: 'e3',  from: 'user-schema',    to: 'payment-svc',   label: 'Imports: paymentToken',          binding: 'field-import' },
-  { id: 'e4',  from: 'order-schema',   to: 'order-service', label: 'Reads/Writes',                   binding: 'db-rw'        },
-  { id: 'e5',  from: 'product-schema', to: 'inventory-svc', label: 'Reads/Writes',                   binding: 'db-rw'        },
-  { id: 'e6',  from: 'product-schema', to: 'order-service', label: 'Imports: _id, price',            binding: 'field-import' },
-  { id: 'e7',  from: 'auth-service',   to: 'api-gateway',   label: 'HTTP POST /api/v1/auth',         binding: 'http'         },
-  { id: 'e8',  from: 'inventory-svc',  to: 'order-service', label: 'HTTP GET /api/stock',            binding: 'http'         },
-  { id: 'e9',  from: 'order-service',  to: 'payment-svc',   label: 'HTTP POST /api/payment/init',    binding: 'http'         },
-  { id: 'e10', from: 'order-service',  to: 'notif-svc',     label: 'HTTP POST /api/notify/email',    binding: 'http'         },
-  { id: 'e11', from: 'payment-svc',    to: 'api-gateway',   label: 'HTTP GET /api/payment/:id',      binding: 'http'         },
-  { id: 'e12', from: 'notif-svc',      to: 'api-gateway',   label: 'HTTP POST /api/notify/push',     binding: 'http'         },
-  { id: 'e13', from: 'api-gateway',    to: 'frontend-app',  label: 'REST / GraphQL',                 binding: 'http'         },
-  { id: 'e14', from: 'api-gateway',    to: 'mobile-client', label: 'REST API',                       binding: 'http'         },
-];
-
-// ─── Simulated live commit feed ───────────────────────────────────────────────
-const COMMIT_FEED_INIT = [
-  { id: 'c1', hash: '#8f32a1', author: 'Piyush Shelar', avatar: 'PS', time: '2 min ago',  message: 'feat: add JWT refresh token rotation',     files: ['services/AuthService.js'], status: 'clean',    severity: null },
-  { id: 'c2', hash: '#a4f912', author: 'Piyush Shelar', avatar: 'PS', time: '14 min ago', message: 'refactor: remove deprecated paymentToken',  files: ['models/User.js'],          status: 'breaking', severity: 'CRITICAL',
-    alert: {
-      file: 'models/User.js', changeType: 'REMOVED_FIELD', field: 'paymentToken',
-      description: 'Field paymentToken removed from User schema. 3 downstream services import this field directly.',
-      targetNodeId: 'user-schema',
-      affectedNodeIds: ['order-service', 'payment-svc', 'api-gateway', 'frontend-app', 'mobile-client'],
-      affectedEdgeIds: ['e2', 'e3', 'e9', 'e11', 'e13', 'e14'],
-      atRiskCount: 3,
-    }
-  },
-  { id: 'c3', hash: '#3d9e22', author: 'Carlos Dev',    avatar: 'CD', time: '1 hr ago',   message: 'fix: order status enum validation',         files: ['services/OrderController.java'], status: 'clean', severity: null },
-  { id: 'c4', hash: '#f1b033', author: 'Diana Eng',     avatar: 'DE', time: '3 hrs ago',  message: 'feat: add push notification retry logic',   files: ['services/NotificationService.js'], status: 'clean', severity: null },
-  { id: 'c5', hash: '#cc82de', author: 'Bob Johnson',   avatar: 'BJ', time: '5 hrs ago',  message: 'chore: upgrade Stripe SDK to v3',           files: ['services/PaymentGateway.java'], status: 'warning', severity: 'HIGH',
-    alert: {
-      file: 'services/PaymentGateway.java', changeType: 'API_CHANGED', field: 'StripeAdapter',
-      description: 'Stripe SDK v3 breaking changes detected: webhook signature format changed.',
-      targetNodeId: 'payment-svc',
-      affectedNodeIds: ['api-gateway', 'frontend-app', 'mobile-client'],
-      affectedEdgeIds: ['e11', 'e13', 'e14'],
-      atRiskCount: 2,
-    }
-  },
-];
-
 // ─── BFS downstream impact ────────────────────────────────────────────────────
 function bfsImpact(targetId, edges) {
   const affectedNodes = new Set();
@@ -2402,133 +2302,123 @@ function liveEdgePath(fn, tn) {
   return `M${x1},${y1} C${x1+t},${y1} ${x2-t},${y2} ${x2},${y2}`;
 }
 
-// ─── Simulated AST diff output ────────────────────────────────────────────────
-const AST_DIFF = `// AST PARSE TRACE — models/User.js  (Commit #a4f912)
-// Parser: Babel AST v7.23 | Mode: Schema Change Detection
-// ─────────────────────────────────────────────────────────
 
-  ObjectExpression → SchemaDefinition {
-    Property: 'paymentToken'
--     type:     String,
--     required: false,
--     index:    true,
-+   [REMOVED] ← BREAKING CHANGE DETECTED
-  }
-
-// ─── Downstream Reference Scan ────────────────────────────────────────────────
-  Scanning 4 repositories for field reference: 'paymentToken'
-
-  ✗  services/OrderController.java : L142
-       user.getPaymentToken()  ← NullPointerException risk
-
-  ✗  services/PaymentGateway.java  : L89
-       String token = req.user.paymentToken  ← undefined
-
-  ✗  gateway/middleware/auth.js    : L34
-       ctx.user.paymentToken  ← undefined
-
-// ─── Impact Summary ───────────────────────────────────────────────────────────
-  Total Affected Services   : 3
-  Total Reference Calls     : 3
-  Estimated Crash Risk      : HIGH
-  Recommended Action        : Block merge until consumers updated`;
 
 // =============================================================================
 // COMPONENT: DependencyGraphView
 // =============================================================================
 function DependencyGraphView({ user, onEventLog }) {
-  const [gNodes,       setGNodes]       = useState(LIVE_NODES);
-  const [scanning,     setScanning]     = useState(false);
-  const [scanCount,    setScanCount]    = useState(0);
-  const [lastScan,     setLastScan]     = useState('2 min ago');
-  const [commitFeed,   setCommitFeed]   = useState(COMMIT_FEED_INIT);
-  const [activeAlert,  setActiveAlert]  = useState(COMMIT_FEED_INIT[1]);   // #a4f912 is active by default
-  const [activeCommit, setActiveCommit] = useState('c2');
-  const [showDiff,     setShowDiff]     = useState(false);
-  const [analysis,     setAnalysis]     = useState(null);   // { affectedNodes Set, affectedEdges Set, targetNodeId }
-  const [alertDismissed, setAlertDismissed] = useState(false);
-  const [notifSent,    setNotifSent]    = useState(false);
-  const [scale,        setScale]        = useState(0.72);
-  const [pan,          setPan]          = useState({ x: 10, y: 10 });
-  const [dragNode,     setDragNode]     = useState(null);
-  const [panning,      setPanning]      = useState(false);
-  const [panStart,     setPanStart]     = useState(null);
+  // ── Graph state (populated from real API) ──────────────────────────────────
+  const [gNodes,       setGNodes]       = useState([]);
+  const [gEdges,       setGEdges]       = useState([]);
+  const [commitFeed,   setCommitFeed]   = useState([]);
+  const [currentDiff,  setCurrentDiff]  = useState('');
+  const [graphLoading, setGraphLoading] = useState(true);
+  const [graphError,   setGraphError]   = useState('');
+
+  // ── UI state ──────────────────────────────────────────────────────────────
+  const [scanning,      setScanning]     = useState(false);
+  const [scanCount,     setScanCount]    = useState(0);
+  const [lastScan,      setLastScan]     = useState('never');
+  const [activeAlert,   setActiveAlert]  = useState(null);
+  const [activeCommit,  setActiveCommit] = useState(null);
+  const [showDiff,      setShowDiff]     = useState(false);
+  const [analysis,      setAnalysis]     = useState(null);
+  const [alertDismissed,setAlertDismissed] = useState(false);
+  const [notifSent,     setNotifSent]    = useState(false);
+  const [scale,         setScale]        = useState(0.72);
+  const [pan,           setPan]          = useState({ x: 10, y: 10 });
+  const [dragNode,      setDragNode]     = useState(null);
+  const [panning,       setPanning]      = useState(false);
+  const [panStart,      setPanStart]     = useState(null);
   const containerRef = useRef(null);
 
-  // Auto-activate initial alert on mount
+  // ── Load topology + commits on mount ──────────────────────────────────────
   useEffect(() => {
-    const commit = COMMIT_FEED_INIT.find(c => c.id === 'c2');
-    if (commit?.alert) {
-      const { affectedNodeIds, affectedEdgeIds, targetNodeId } = commit.alert;
-      setAnalysis({
-        affectedNodes: new Set(affectedNodeIds),
-        affectedEdges: new Set(affectedEdgeIds),
-        targetNodeId,
-      });
-    }
+    let cancelled = false;
+    (async () => {
+      setGraphLoading(true);
+      setGraphError('');
+      try {
+        const [topo, commits] = await Promise.all([
+          graphAPI.getTopology(),
+          graphAPI.getCommits(),
+        ]);
+        if (cancelled) return;
+        setGNodes(topo.nodes || []);
+        setGEdges(topo.edges || []);
+        setCommitFeed(commits || []);
+        setLastScan(topo.builtAt ? new Date(topo.builtAt).toLocaleTimeString() : 'just now');
+        // Auto-select first breaking commit if any
+        const breaking = (commits || []).find(c => c.status === 'breaking' || c.status === 'warning');
+        if (breaking) selectCommitData(breaking, topo.edges || []);
+      } catch (e) {
+        if (!cancelled) setGraphError(e.message);
+      } finally {
+        if (!cancelled) setGraphLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
   }, []);
 
-  // Last-scan ticker
-  useEffect(() => {
-    const id = setInterval(() => {
-      setLastScan(prev => {
-        if (prev === '2 min ago') return '3 min ago';
-        if (prev === '3 min ago') return '4 min ago';
-        return prev;
-      });
-    }, 60000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Force re-scan
-  const handleRescan = () => {
-    setScanning(true);
-    setScanCount(0);
-    const tick = setInterval(() => setScanCount(c => {
-      if (c >= 4) { clearInterval(tick); return 4; }
-      return c + 1;
-    }), 500);
-    setTimeout(() => {
-      setScanning(false);
-      setLastScan('just now');
-      // Surface a new breaking change commit
-      const newCommit = {
-        id: 'cn1', hash: '#e9d01f', author: 'Carlos Dev', avatar: 'CD', time: 'just now',
-        message: 'feat: change Order DTO payload structure',
-        files: ['services/OrderController.java'],
-        status: 'breaking', severity: 'HIGH',
-        alert: {
-          file: 'services/OrderController.java', changeType: 'DTO_MODIFIED', field: 'OrderDTO',
-          description: 'Order DTO response structure wrapped in { data, meta } envelope — breaks all consumers expecting flat response.',
-          targetNodeId: 'order-service',
-          affectedNodeIds: ['payment-svc', 'notif-svc', 'api-gateway', 'frontend-app', 'mobile-client'],
-          affectedEdgeIds: ['e9', 'e10', 'e11', 'e12', 'e13', 'e14'],
-          atRiskCount: 3,
-        },
-      };
-      setCommitFeed(prev => [newCommit, ...prev]);
-      selectCommit(newCommit);
-      if (onEventLog) onEventLog(user.name, 'triggered full repository re-scan (breaking change detected)', 'ImpactAnalyzer');
-    }, 2800);
-  };
-
-  const selectCommit = (commit) => {
+  // ── Select a commit: highlight impact + load real diff ────────────────────
+  const selectCommitData = (commit, edges) => {
     setActiveCommit(commit.id);
     setNotifSent(false);
     setAlertDismissed(false);
+    setCurrentDiff('');
     if (commit.alert) {
-      const { affectedNodeIds, affectedEdgeIds, targetNodeId } = commit.alert;
       setActiveAlert(commit);
       setAnalysis({
-        affectedNodes: new Set(affectedNodeIds),
-        affectedEdges: new Set(affectedEdgeIds),
-        targetNodeId,
+        affectedNodes: new Set(commit.alert.affectedNodeIds),
+        affectedEdges: new Set(commit.alert.affectedEdgeIds),
+        targetNodeId:  commit.alert.targetNodeId,
       });
+      // Load real git diff asynchronously for diff panel
+      const rawHash = commit.hash.replace(/^#/, '');
+      graphAPI.getDiff(rawHash)
+        .then(r => setCurrentDiff(r.diff || '(no diff)'))
+        .catch(() => setCurrentDiff('(could not load diff)'));
     } else {
       setActiveAlert(null);
       setAnalysis(null);
     }
   };
+
+  // ── Force full re-scan (real API call) ───────────────────────────────────
+  const handleRescan = async () => {
+    setScanning(true);
+    setScanCount(0);
+    setGraphError('');
+    const tick = setInterval(() => setScanCount(c => c < 4 ? c + 1 : 4), 600);
+    try {
+      const result = await graphAPI.triggerScan();
+      clearInterval(tick);
+      setScanning(false);
+      setLastScan('just now');
+      if (result.topology) {
+        setGNodes(result.topology.nodes || []);
+        setGEdges(result.topology.edges || []);
+      }
+      if (result.commits) {
+        setCommitFeed(result.commits);
+        const breaking = result.commits.find(c => c.status === 'breaking' || c.status === 'warning');
+        if (breaking) selectCommitData(breaking, result.topology?.edges || gEdges);
+      }
+      if (onEventLog) onEventLog(
+        user.name,
+        `triggered graph re-scan (${result.newlyAnalyzed || 0} new commits analyzed)`,
+        'ImpactAnalyzer'
+      );
+    } catch (e) {
+      clearInterval(tick);
+      setScanning(false);
+      setGraphError('Scan failed: ' + e.message);
+    }
+  };
+
+  // Alias for backward-compat with click handler
+  const selectCommit = (commit) => selectCommitData(commit, gEdges);
 
   // ── Canvas drag / pan / zoom ─────────────────────────────────────────────
   const onNodeMouseDown = (e, nodeId) => {
@@ -2578,7 +2468,7 @@ function DependencyGraphView({ user, onEventLog }) {
   const affectedOwners = activeAlert?.alert
     ? [...new Set(
         (activeAlert.alert.affectedNodeIds || []).slice(0, 3)
-          .map(id => LIVE_NODES.find(n => n.id === id)?.owner)
+          .map(id => gNodes.find(n => n.id === id)?.owner)
           .filter(Boolean)
       )]
     : [];
@@ -2800,7 +2690,7 @@ function DependencyGraphView({ user, onEventLog }) {
                 <marker id="larr-hot" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto"><path d="M0,0 L0,6 L7,3z" fill="#dc2626"/></marker>
                 <filter id="lg-red"><feGaussianBlur stdDeviation="3.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
               </defs>
-              {LIVE_EDGES.map(edge => {
+              {gEdges.map(edge => {
                 const fn = gNodes.find(n => n.id === edge.from);
                 const tn = gNodes.find(n => n.id === edge.to);
                 if (!fn || !tn) return null;
@@ -2891,7 +2781,7 @@ function DependencyGraphView({ user, onEventLog }) {
             {commitFeed.map(commit => (
               <div
                 key={commit.id}
-                onClick={() => selectCommit(commit)}
+                onClick={() => selectCommitData(commit, gEdges)}
                 className={`px-4 py-3 cursor-pointer transition-all ${
                   activeCommit === commit.id
                     ? commit.status === 'breaking' ? 'bg-red-950/40 border-l-2 border-red-500' :
@@ -3031,13 +2921,13 @@ function DependencyGraphView({ user, onEventLog }) {
                 <div className="flex items-center gap-2 px-4 py-2 bg-slate-900 border-b border-slate-800">
                   <span className="text-[9px] font-extrabold text-violet-400 uppercase tracking-widest">AST Parse Trace</span>
                 </div>
-                <pre className="px-5 py-4 text-[11px] font-mono text-slate-400 leading-relaxed whitespace-pre-wrap">{AST_DIFF}</pre>
+                <pre className="px-5 py-4 text-[11px] font-mono text-slate-400 leading-relaxed whitespace-pre-wrap">{currentDiff || '// Loading real git diff…'}</pre>
               </div>
             </div>
 
             {/* Modal footer */}
             <div className="px-5 py-3 bg-slate-950 border-t border-slate-800 flex items-center justify-between">
-              <div className="text-[10px] text-slate-600 font-semibold">AST Engine: Babel v7.23 · JavaParser 3.25.5</div>
+              <div className="text-[10px] text-slate-600 font-semibold">Real git diff · Groq AI Analysis · MongoDB Atlas</div>
               <button onClick={() => setShowDiff(false)}
                 className="px-4 py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-bold text-xs rounded-lg transition-all">
                 Close
@@ -3050,3 +2940,373 @@ function DependencyGraphView({ user, onEventLog }) {
   );
 }
 
+
+// =============================================================================
+// VIEW 7 · AI DOC-TO-CODE SYNC CHECKER — KNOWLEDGE ROT SENTINEL (LIVE)
+// Fully wired to real backend: Groq gpt-oss-20b + MongoDB via Mongoose.
+// =============================================================================
+
+const PROJECT_ID = 'devex-hub';
+
+// ── Diff-line coloriser ───────────────────────────────────────────────────────
+function DiffViewer({ diffText }) {
+  if (!diffText) return (
+    <div className="flex-1 flex items-center justify-center text-slate-600 text-sm font-mono">
+      No diff available
+    </div>
+  );
+  const lines = diffText.split('\n');
+  return (
+    <div className="flex-1 overflow-y-auto text-[11.5px] font-mono leading-relaxed">
+      {lines.map((line, i) => {
+        const cls =
+          line.startsWith('+') && !line.startsWith('+++') ? 'bg-emerald-950/50 text-emerald-300' :
+          line.startsWith('-') && !line.startsWith('---') ? 'bg-red-950/50 text-red-300' :
+          line.startsWith('@@')                           ? 'bg-blue-950/40 text-blue-400' :
+          line.startsWith('---') || line.startsWith('+++')? 'text-slate-600' : 'text-slate-400';
+        return (
+          <div key={i} className={`flex gap-3 px-4 py-[2px] ${cls}`}>
+            <span className="select-none text-slate-700 w-5 text-right flex-shrink-0">{i + 1}</span>
+            <span className="flex-1 whitespace-pre-wrap break-all">{line || '\u00a0'}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// =============================================================================
+function DocSyncSentinelView({ user, onEventLog }) {
+  const [log,        setLog]        = useState(null);    // latest DocDriftLog from DB
+  const [readme,     setReadme]     = useState('');      // editable README content
+  const [loading,    setLoading]    = useState(true);    // initial fetch
+  const [scanning,   setScanning]   = useState(false);   // AI scan in progress
+  const [saving,     setSaving]     = useState(false);   // README save in progress
+  const [saved,      setSaved]      = useState(false);
+  const [patched,    setPatched]    = useState(false);
+  const [error,      setError]      = useState('');
+
+  // ── Load latest drift log on mount ─────────────────────────────────────────
+  useEffect(() => {
+    fetchLatest();
+  }, []);
+
+  const fetchLatest = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await docSyncAPI.getLatest(PROJECT_ID);
+      setLog(data);
+      setReadme(data.currentReadme || '');
+    } catch (err) {
+      if (!err.message.includes('404')) setError(err.message);
+      setLog(null);
+      setReadme('');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // ── Manual AI scan trigger ──────────────────────────────────────────────────
+  const handleScan = async () => {
+    setScanning(true);
+    setError('');
+    setPatched(false);
+    setSaved(false);
+    try {
+      const data = await docSyncAPI.triggerCheck(PROJECT_ID, user.name);
+      setLog(data);
+      setReadme(data.currentReadme || '');
+      if (onEventLog) onEventLog(user.name, `ran AI Doc Sync Check (${data.hasDrift ? 'DRIFT DETECTED' : 'in sync'})`, 'DocSyncSentinel');
+    } catch (err) {
+      setError('Scan failed: ' + err.message);
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  // ── Save updated README ─────────────────────────────────────────────────────
+  const handleSave = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      await docSyncAPI.updateReadme(PROJECT_ID, readme, log?._id);
+      setSaved(true);
+      if (onEventLog) onEventLog(user.name, 'saved updated README.md via Doc Sync Sentinel', 'DocSyncSentinel');
+      await fetchLatest();
+      setTimeout(() => setSaved(false), 3000);
+    } catch (err) {
+      setError('Save failed: ' + err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ── Insert AI patch into editor ─────────────────────────────────────────────
+  const handlePatch = () => {
+    if (!log?.suggestedDocPatch) return;
+    setReadme(prev => prev + '\n\n' + log.suggestedDocPatch);
+    setPatched(true);
+    setTimeout(() => setPatched(false), 3000);
+  };
+
+  // ── Dismiss log ─────────────────────────────────────────────────────────────
+  const handleDismiss = async () => {
+    if (!log?._id) return;
+    try {
+      await docSyncAPI.dismiss(log._id);
+      if (onEventLog) onEventLog(user.name, 'dismissed drift log ' + log.commitHash, 'DocSyncSentinel');
+      await fetchLatest();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  // ── Status badge ─────────────────────────────────────────────────────────────
+  const statusBadge = () => {
+    if (loading || scanning) return { label: 'Checking…', cls: 'bg-slate-100 border-slate-200 text-slate-500' };
+    if (!log)     return { label: 'No scan yet — click Run AI Sync Check', cls: 'bg-slate-100 border-slate-200 text-slate-500' };
+    if (log.status === 'Resolved')  return { label: 'Documentation in Sync ✓', cls: 'bg-emerald-50 border-emerald-200 text-emerald-700' };
+    if (log.status === 'Dismissed') return { label: 'Last scan dismissed', cls: 'bg-slate-100 border-slate-200 text-slate-500' };
+    if (!log.hasDrift) return { label: 'Documentation in Sync ✓', cls: 'bg-emerald-50 border-emerald-200 text-emerald-700' };
+    return { label: '⚠  Documentation Drift Detected', cls: 'bg-amber-50 border-amber-200 text-amber-700' };
+  };
+
+  const badge = statusBadge();
+
+  return (
+    <div className="h-full flex flex-col bg-slate-50 overflow-hidden">
+
+      {/* ══ TOP HEADER & ACTION BAR ══════════════════════════════════════════ */}
+      <div className="flex-shrink-0 bg-white border-b border-slate-200 px-8 py-5">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+
+          {/* Title */}
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-600 flex items-center justify-center shadow-sm shadow-blue-500/20 flex-shrink-0">
+              <Sparkles className="w-[18px] h-[18px] text-white" />
+            </div>
+            <div>
+              <h2 className="text-base font-extrabold text-slate-800 leading-tight">AI Doc-to-Code Sync Checker</h2>
+              <p className="text-[11px] text-slate-400 font-medium mt-0.5">
+                Groq · gpt-oss-20b · Real git diffs · MongoDB — {log ? `Last scan: ${new Date(log.timestamp).toLocaleString()}` : 'No previous scan found'}
+              </p>
+            </div>
+          </div>
+
+          {/* Controls */}
+          <div className="flex items-center gap-3 flex-wrap">
+            {/* Status badge */}
+            <div className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-[11px] font-bold ${badge.cls}`}>
+              <span className={`w-2 h-2 rounded-full flex-shrink-0 ${log?.hasDrift && log.status === 'Pending' ? 'bg-amber-400 animate-pulse' : 'bg-current opacity-50'}`} />
+              {badge.label}
+            </div>
+
+            {/* Refresh */}
+            <button onClick={fetchLatest} disabled={loading || scanning}
+              className="p-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg text-slate-400 hover:text-slate-600 transition-all disabled:opacity-40">
+              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            </button>
+
+            {/* Run AI Sync Check */}
+            <button onClick={handleScan} disabled={scanning || loading}
+              className="flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-extrabold text-xs uppercase tracking-widest rounded-xl shadow-sm shadow-blue-500/20 transition-all">
+              <Sparkles className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+              {scanning ? 'AI Scanning…' : 'Run AI Sync Check'}
+            </button>
+          </div>
+        </div>
+
+        {/* Scan progress bar */}
+        {scanning && (
+          <div className="mt-4 h-1 bg-slate-100 rounded-full overflow-hidden">
+            <div className="h-full bg-gradient-to-r from-blue-500 to-indigo-500 rounded-full"
+              style={{ animation: 'scanBar 2.5s ease-in-out infinite alternate' }} />
+            <style>{`@keyframes scanBar{from{width:5%}to{width:95%}}`}</style>
+          </div>
+        )}
+
+        {/* Error banner */}
+        {error && (
+          <div className="mt-3 flex items-start gap-2 px-4 py-2.5 bg-red-50 border border-red-200 rounded-lg text-xs text-red-600 font-semibold">
+            <XCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+      </div>
+
+      {/* ══ MAIN WORKSPACE ═══════════════════════════════════════════════════ */}
+      <div className="flex-1 flex flex-col overflow-hidden p-6 gap-5 min-h-0">
+
+        {/* Loading state */}
+        {loading && (
+          <div className="flex-1 flex items-center justify-center flex-col gap-3">
+            <Loader2 className="w-8 h-8 text-blue-500 animate-spin" />
+            <p className="text-sm text-slate-500 font-medium">Loading latest drift log…</p>
+          </div>
+        )}
+
+        {!loading && (
+          <>
+            {/* ─── 50/50 Dual Card ─── */}
+            <div className="flex gap-5 flex-1 min-h-0">
+
+              {/* Left card — Real commit diff */}
+              <div className="flex-1 flex flex-col bg-slate-950 rounded-2xl border border-slate-800 shadow-lg overflow-hidden min-w-0">
+                <div className="flex items-center gap-2.5 px-5 py-3.5 bg-slate-900 border-b border-slate-800 flex-shrink-0">
+                  <FileCode2 className="w-4 h-4 text-blue-400 flex-shrink-0" />
+                  <span className="text-xs font-extrabold text-white">Incoming Code Diff</span>
+                  {log && (
+                    <>
+                      <code className="text-[10px] font-mono text-violet-400 ml-1">
+                        {log.commitHash}
+                      </code>
+                      <span className="text-[10px] text-slate-500">· {log.author}</span>
+                    </>
+                  )}
+                  {log?.hasDrift && log.status === 'Pending' && (
+                    <span className="ml-auto text-[8px] font-black text-amber-300 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded uppercase animate-pulse">Drift Detected</span>
+                  )}
+                  {(!log?.hasDrift || log?.status !== 'Pending') && log && (
+                    <span className="ml-auto text-[8px] font-black text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded uppercase">In Sync</span>
+                  )}
+                </div>
+                {/* macOS dots */}
+                <div className="flex items-center gap-1.5 px-5 py-2 bg-slate-900/60 border-b border-slate-800/50 flex-shrink-0">
+                  <div className="w-2.5 h-2.5 rounded-full bg-red-500" />
+                  <div className="w-2.5 h-2.5 rounded-full bg-yellow-500" />
+                  <div className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                  <span className="ml-3 text-[9px] font-mono text-slate-600">
+                    {log?.commitMessage || 'Run a scan to see the latest commit diff'}
+                  </span>
+                </div>
+                {log ? (
+                  <DiffViewer diffText={log.commitDiff} />
+                ) : (
+                  <div className="flex-1 flex items-center justify-center flex-col gap-2 text-slate-700">
+                    <GitBranch className="w-8 h-8 text-slate-800" />
+                    <p className="text-sm font-mono">No commit diff yet</p>
+                    <p className="text-[11px] text-slate-700">Click &ldquo;Run AI Sync Check&rdquo; to fetch real git diff</p>
+                  </div>
+                )}
+              </div>
+
+              {/* Right card — Editable README */}
+              <div className="flex-1 flex flex-col bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden min-w-0">
+                <div className="flex items-center gap-2.5 px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex-shrink-0">
+                  <BookOpen className="w-4 h-4 text-slate-400 flex-shrink-0" />
+                  <span className="text-xs font-extrabold text-slate-700">README.md</span>
+                  <span className="text-[10px] text-slate-400 font-mono">Editable</span>
+                  {log?.status === 'Resolved' && (
+                    <span className="ml-auto text-[9px] font-black text-emerald-600 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded uppercase">Resolved</span>
+                  )}
+                  {log?.hasDrift && log.status === 'Pending' && (
+                    <span className="ml-auto text-[9px] font-black text-amber-600 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded uppercase animate-pulse">⚠ Update Needed</span>
+                  )}
+                </div>
+                <textarea
+                  value={readme}
+                  onChange={e => { setReadme(e.target.value); setSaved(false); }}
+                  spellCheck={false}
+                  placeholder="README.md content will load here after a scan…"
+                  className="flex-1 w-full resize-none font-mono text-[12px] text-slate-700 leading-relaxed px-5 py-4 outline-none bg-white placeholder-slate-300"
+                />
+                <div className="flex items-center justify-between gap-2 px-5 py-3 bg-slate-50 border-t border-slate-200 flex-shrink-0">
+                  <span className="text-[10px] text-slate-400 font-medium">
+                    {readme.split('\n').length} lines · {readme.length} chars
+                  </span>
+                  <button onClick={handleSave} disabled={saving || !readme}
+                    className={`flex items-center gap-2 px-4 py-2 font-extrabold text-[10px] uppercase tracking-widest rounded-lg transition-all ${
+                      saved
+                        ? 'bg-emerald-50 border border-emerald-200 text-emerald-600'
+                        : 'bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-sm shadow-blue-500/10'
+                    }`}>
+                    {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : saved ? <CheckCheck className="w-3.5 h-3.5" /> : <Download className="w-3.5 h-3.5" />}
+                    {saving ? 'Saving…' : saved ? 'Saved!' : 'Save & Update README.md'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* ─── Bottom AI Analysis Card ─── */}
+            <div className={`flex-shrink-0 bg-white rounded-2xl border shadow-sm overflow-hidden transition-all ${
+              log?.hasDrift && log.status === 'Pending' ? 'border-amber-200 shadow-amber-50' : 'border-slate-200'
+            }`}>
+              {!log && (
+                <div className="flex items-center gap-3 px-6 py-5 text-slate-400">
+                  <Sparkles className="w-4 h-4 text-slate-300 flex-shrink-0" />
+                  <p className="text-sm font-medium">Click &ldquo;Run AI Sync Check&rdquo; to generate a real Gemini analysis comparing your latest commit against README.md.</p>
+                </div>
+              )}
+              {log && (
+                <>
+                  {/* Analysis header */}
+                  <div className="flex items-center gap-3 px-6 py-4 border-b border-slate-100 bg-gradient-to-r from-blue-50/60 to-slate-50">
+                    <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center flex-shrink-0">
+                      <Sparkles className="w-[14px] h-[14px] text-white" />
+                    </div>
+                    <div className="flex-1">
+                      <h3 className="text-sm font-extrabold text-slate-800">AI Analysis: What&rsquo;s Missing in Documentation</h3>
+                      <p className="text-[10px] text-blue-500 font-semibold mt-0.5">
+                        Groq · gpt-oss-20b · Commit {log.commitHash} · {log.author}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {log.hasDrift && log.status === 'Pending' ? (
+                        <span className="text-[9px] font-black text-amber-600 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-lg uppercase">Documentation Gap Found</span>
+                      ) : (
+                        <span className="text-[9px] font-black text-emerald-600 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg uppercase">✓ Docs In Sync</span>
+                      )}
+                      {log.status === 'Pending' && (
+                        <button onClick={handleDismiss} className="text-[9px] font-bold text-slate-400 hover:text-slate-600 px-2 py-1 rounded transition-all">
+                          Dismiss
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Explanation + patch */}
+                  <div className="px-6 py-5 flex items-start gap-6 flex-wrap">
+                    <div className="flex-1 min-w-[280px]">
+                      <p className="text-sm text-slate-700 leading-relaxed">
+                        {log.explanation || 'No explanation returned from Gemini.'}
+                      </p>
+                      {log.hasDrift && log.suggestedDocPatch && (
+                        <div className="mt-4 flex items-start gap-2 p-3.5 bg-blue-50 border border-blue-100 rounded-xl">
+                          <ArrowRight className="w-3.5 h-3.5 text-blue-500 mt-0.5 flex-shrink-0" />
+                          <p className="text-[11px] text-slate-600 leading-relaxed font-medium">
+                            Use the <strong className="text-slate-800">Insert AI Patch</strong> button to append the suggested markdown block directly into the README editor, then click <strong className="text-slate-800">Save</strong>.
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Patch preview + action */}
+                    {log.hasDrift && log.suggestedDocPatch && (
+                      <div className="flex-shrink-0 w-64">
+                        <div className="text-[9px] font-extrabold text-slate-500 uppercase tracking-widest mb-2">Gemini Suggested Patch</div>
+                        <div className="bg-slate-900 rounded-xl p-3 font-mono text-[9px] text-emerald-300 leading-relaxed overflow-hidden" style={{ maxHeight: '96px' }}>
+                          {log.suggestedDocPatch.slice(0, 280)}
+                          {log.suggestedDocPatch.length > 280 && <span className="text-slate-600">…</span>}
+                        </div>
+                        <button onClick={handlePatch}
+                          className={`mt-2.5 w-full flex items-center justify-center gap-2 px-3 py-2.5 font-extrabold text-[10px] uppercase tracking-widest rounded-xl transition-all ${
+                            patched
+                              ? 'bg-emerald-50 border border-emerald-200 text-emerald-600'
+                              : 'bg-blue-600 hover:bg-blue-700 text-white shadow-sm shadow-blue-500/15'
+                          }`}>
+                          {patched ? <CheckCheck className="w-3.5 h-3.5" /> : <ArrowRight className="w-3.5 h-3.5" />}
+                          {patched ? 'Inserted into Editor!' : 'Insert AI Patch to Editor'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
