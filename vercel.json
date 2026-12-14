@@ -6,7 +6,7 @@
       "framework": "express"
     },
     "my-app": {
-      "root": "src",
+      "root": ".",
       "framework": "vite"
     }
   },
@@ -20,7 +20,7 @@
     {
       "source": "/(.*)",
       "destination": {
-        "service": "src"
+        "service": "my-app"
       }
     }
   ]
