@@ -1,51 +1,28 @@
 /**
- * DevEx Hub – Express API Server
+ * DevEx Hub – Express API Server (Vercel Serverless + Local Compatible)
  * ================================
- * Database  : MongoDB Atlas via native MongoClient (no Mongoose)
+ * Database  : MongoDB Atlas via native MongoClient + Mongoose
  * Auth      : JWT (jsonwebtoken) + bcryptjs password hashing
  * File store: base64 encoded inside MongoDB `files` collection
- *
- * MongoDB Atlas Connection URL:
- *   Leave MONGO_URI empty below. Add your Atlas connection string before running.
- *
- * DNS Note:
- *   Google Public DNS (8.8.8.8 / 8.8.4.4) is set as the resolver so that
- *   mongodb+srv:// SRV records are resolved reliably regardless of local
- *   ISP DNS quality. This must be called before any network I/O.
- *
- * Collections inside database `devex_hub`:
- *   users       – registered users  { username, passwordHash, name, role }
- *   nodes       – blueprint canvas nodes
- *   connections – canvas edges
- *   tasks       – task matrix items
- *   messages    – chat messages
- *   files       – uploaded file metadata + base64 data
- *   activities  – workspace event log
- *   deadlines   – single document { "phase-1", "phase-2", "phase-3", "phase-4" }
  */
 
 'use strict';
-require('dotenv').config(); // loads backend/.env → GEMINI_API_KEY, etc.
+require('dotenv').config(); // loads backend/.env locally; ignored on Vercel
 
 // =============================================================================
-// GOOGLE DNS OVERRIDE
-// Must be the very first thing that runs – before any require() that touches
-// the network (mongodb driver, http, etc.).
-// MongoDB Atlas SRV records (_mongodb._tcp.<host>) require a DNS server that
-// correctly handles SRV queries. Many ISP/local resolvers fail on these.
-// Google Public DNS (8.8.8.8 / 8.8.4.4) resolves them reliably.
+// GOOGLE DNS OVERRIDE (Local dev only – skip inside Vercel serverless sandbox)
 // =============================================================================
 const dns = require('dns');
-dns.setServers([
-  '8.8.8.8',       // Google Public DNS – primary
-  '8.8.4.4',       // Google Public DNS – secondary
-  '[2001:4860:4860::8888]', // Google IPv6 DNS – primary   (fallback)
-  '[2001:4860:4860::8844]', // Google IPv6 DNS – secondary (fallback)
-]);
-// Prefer IPv4 addresses when both A and AAAA records exist.
-// Avoids connectivity issues on networks where IPv6 routing to Atlas is broken.
-dns.setDefaultResultOrder('ipv4first');
-console.log('🌐  DNS resolver set to Google Public DNS (8.8.8.8 / 8.8.4.4)');
+if (process.env.VERCEL !== '1') {
+  dns.setServers([
+    '8.8.8.8',
+    '8.8.4.4',
+    '[2001:4860:4860::8888]',
+    '[2001:4860:4860::8844]',
+  ]);
+  dns.setDefaultResultOrder('ipv4first');
+  console.log('🌐  DNS resolver set to Google Public DNS (8.8.8.8 / 8.8.4.4)');
+}
 
 const express    = require('express');
 const cors       = require('cors');
@@ -58,9 +35,9 @@ const docSyncRouter = require('./routes/docSync');
 const graphRouter   = require('./routes/graph');
 
 // =============================================================================
-// CONFIGURATION  – fill MONGO_URI with your Atlas connection string
+// CONFIGURATION
 // =============================================================================
-const MONGO_URI=process.env.MONGO_URI;           // <-- paste your MongoDB Atlas URI here
+const MONGO_URI   = process.env.MONGO_URI;
 const DB_NAME     = 'devex_hub';
 const JWT_SECRET  = process.env.JWT_SECRET;
 const PORT        = process.env.PORT || 5000;
@@ -69,10 +46,114 @@ const PORT        = process.env.PORT || 5000;
 // EXPRESS + MULTER SETUP
 // =============================================================================
 const app    = express();
-const upload = multer({ storage: multer.memoryStorage() }); // files stored in memory then base64'd
+const upload = multer({ storage: multer.memoryStorage() });
 
-app.use(cors({ origin: process.env.CORS_ORIGIN || 'http://localhost:5173' }));
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  process.env.CORS_ORIGIN,
+  process.env.FRONTEND_URL,
+].filter(Boolean);
+
+app.use(cors({
+  origin: (origin, callback) => {
+    if (!origin || allowedOrigins.includes(origin) || origin.endsWith('.vercel.app')) {
+      return callback(null, true);
+    }
+    return callback(new Error('Not allowed by CORS'));
+  },
+  credentials: true,
+}));
 app.use(express.json({ limit: '20mb' }));
+
+// =============================================================================
+// MONGODB CLIENT – cached across serverless invocations
+// =============================================================================
+let db;
+let connectPromise = null;
+let isSeeded = false;
+
+const MONGO_OPTIONS = {
+  family: 4,
+  serverSelectionTimeoutMS: 10000,
+  connectTimeoutMS: 10000,
+  socketTimeoutMS: 45000,
+  serverApi: { version: '1', strict: false, deprecationErrors: false },
+};
+
+async function connectDB() {
+  if (db && mongoose.connection.readyState === 1) return db;
+  if (connectPromise) return connectPromise;
+
+  if (!MONGO_URI) {
+    throw new Error('MONGO_URI is missing from environment variables.');
+  }
+
+  connectPromise = (async () => {
+    const client = new MongoClient(MONGO_URI, MONGO_OPTIONS);
+    await client.connect();
+    const database = client.db(DB_NAME);
+
+    await database.command({ ping: 1 });
+    console.log(`✅  Connected to MongoDB Atlas — database: ${DB_NAME}`);
+
+    await mongoose.connect(MONGO_URI, { dbName: DB_NAME, family: 4 });
+    require('./models/DocDriftLog');
+    require('./models/GraphTopology');
+    require('./models/CommitImpact');
+    console.log('✅  Mongoose connected — DocDriftLog, GraphTopology, CommitImpact schemas ready');
+
+    db = database;
+
+    if (!isSeeded) {
+      await db.collection('users').createIndex({ username: 1 }, { unique: true });
+
+      const count = await db.collection('users').countDocuments();
+      if (count === 0) {
+        const adminHash    = await bcrypt.hash('admin123', 10);
+        const employeeHash = await bcrypt.hash('engineer123', 10);
+        await db.collection('users').insertMany([
+          { username: 'admin',    passwordHash: adminHash,    name: 'Dev Lead Admin', role: 'admin'    },
+          { username: 'engineer', passwordHash: employeeHash, name: 'Staff Engineer', role: 'employee' },
+        ]);
+        console.log('🌱  Seeded default users (admin / engineer)');
+      }
+
+      const dlCount = await db.collection('deadlines').countDocuments();
+      if (dlCount === 0) {
+        await db.collection('deadlines').insertOne({
+          'phase-1': '2026-07-15',
+          'phase-2': '2026-07-30',
+          'phase-3': '2026-08-25',
+          'phase-4': '2026-09-10',
+        });
+        console.log('🌱  Seeded default phase deadlines');
+      }
+      isSeeded = true;
+    }
+
+    return db;
+  })().catch((err) => {
+    connectPromise = null;
+    throw err;
+  });
+
+  return connectPromise;
+}
+
+// =============================================================================
+// MIDDLEWARE – Ensure DB is connected on every /api request (incl. /api/docs & /api/graph)
+// =============================================================================
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') return next();
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error('Database connection error:', err.message);
+    return res.status(503).json({ error: 'Database connection failed.', details: err.message });
+  }
+});
 
 // ── Doc Sync AI routes (no auth required for hook payloads) ──────────────────
 app.use('/api/docs', docSyncRouter);
@@ -80,89 +161,13 @@ app.use('/api/docs', docSyncRouter);
 // ── Dependency Graph & Impact Analyzer routes ─────────────────────────────────
 app.use('/api/graph', graphRouter);
 
-// =============================================================================
-// MONGODB CLIENT – single shared client instance
-// =============================================================================
-let db; // will hold the MongoClient database reference after connect()
-
-// MongoClient options tuned for Atlas SRV connectivity
-const MONGO_OPTIONS = {
-  // Force IPv4 so the driver never tries an IPv6 path that may not route to Atlas
-  family: 4,
-  // How long (ms) the driver waits for a server to be found in the topology
-  serverSelectionTimeoutMS: 10000,
-  // How long (ms) to wait for a TCP socket connection
-  connectTimeoutMS: 10000,
-  // Keep idle connections alive so Atlas doesn't drop them
-  socketTimeoutMS: 45000,
-  // Stable API version – prevents breaking changes from Atlas upgrades
-  serverApi: { version: '1', strict: false, deprecationErrors: false },
-};
-
-async function connectDB() {
-  if (!MONGO_URI) {
-    console.warn('\n⚠️  MONGO_URI is empty. Please add your MongoDB Atlas connection string in backend/index.js\n');
-    return;
-  }
-  const client = new MongoClient(MONGO_URI, MONGO_OPTIONS);
-  await client.connect();
-  db = client.db(DB_NAME);
-
-  // Ping the deployment to confirm the connection is live
-  await db.command({ ping: 1 });
-  console.log(`✅  Connected to MongoDB Atlas — database: ${DB_NAME}`);
-
-  // Connect Mongoose (same Atlas URI) for DocDriftLog, GraphTopology, CommitImpact schemas
-  await mongoose.connect(MONGO_URI, { dbName: DB_NAME, family: 4 });
-  // Ensure models are registered (importing them registers the schema)
-  require('./models/DocDriftLog');
-  require('./models/GraphTopology');
-  require('./models/CommitImpact');
-  console.log('✅  Mongoose connected — DocDriftLog, GraphTopology, CommitImpact schemas ready');
-
-  // Ensure unique index on username
-  await db.collection('users').createIndex({ username: 1 }, { unique: true });
-
-  // Seed default admin + employee if users collection is empty
-  const count = await db.collection('users').countDocuments();
-  if (count === 0) {
-    const adminHash    = await bcrypt.hash('admin123', 10);
-    const employeeHash = await bcrypt.hash('engineer123', 10);
-    await db.collection('users').insertMany([
-      { username: 'admin',    passwordHash: adminHash,    name: 'Dev Lead Admin',  role: 'admin'    },
-      { username: 'engineer', passwordHash: employeeHash, name: 'Staff Engineer',  role: 'employee' },
-    ]);
-    console.log('🌱  Seeded default users:');
-    console.log('     admin     / admin123    (Tech Lead)');
-    console.log('     engineer  / engineer123 (Staff Engineer)');
-  }
-
-  // Seed default phase deadlines doc if missing
-  const dlCount = await db.collection('deadlines').countDocuments();
-  if (dlCount === 0) {
-    await db.collection('deadlines').insertOne({
-      'phase-1': '2026-07-15',
-      'phase-2': '2026-07-30',
-      'phase-3': '2026-08-25',
-      'phase-4': '2026-09-10',
-    });
-    console.log('🌱  Seeded default phase deadlines');
-  }
-}
-
-// =============================================================================
-// MIDDLEWARE – DB check + JWT authentication
-// =============================================================================
-
-// Guard: returns 503 if MongoDB is not connected yet
 function requireDB(req, res, next) {
   if (!db) {
-    return res.status(503).json({ error: 'Database not connected. Please set MONGO_URI in backend/index.js.' });
+    return res.status(503).json({ error: 'Database not connected. Check MONGO_URI.' });
   }
   next();
 }
 
-// JWT auth middleware – attaches decoded user to req.user
 function authenticate(req, res, next) {
   const authHeader = req.headers['authorization'];
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -171,14 +176,13 @@ function authenticate(req, res, next) {
   const token = authHeader.split(' ')[1];
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
-    req.user = decoded; // { id, username, name, role }
+    req.user = decoded;
     next();
   } catch (err) {
     return res.status(401).json({ error: 'Invalid or expired JWT token.' });
   }
 }
 
-// Role guard – only admins may proceed
 function requireAdmin(req, res, next) {
   if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Admin privileges required for this action.' });
@@ -189,12 +193,15 @@ function requireAdmin(req, res, next) {
 // =============================================================================
 // ROUTE: HEALTH CHECK
 // =============================================================================
-app.get('/api/health', (req, res) => {
+app.get('/api/health', async (req, res) => {
+  try {
+    await connectDB();
+  } catch (_) {}
   res.json({ status: 'ok', dbConnected: !!db, timestamp: new Date().toISOString() });
 });
 
 // =============================================================================
-// ROUTE: AUTH  –  POST /api/auth/login
+// ROUTE: AUTH
 // =============================================================================
 app.post('/api/auth/login', requireDB, async (req, res) => {
   try {
@@ -229,7 +236,6 @@ app.post('/api/auth/login', requireDB, async (req, res) => {
   }
 });
 
-// GET /api/auth/me  – verify token and return user info (used on app boot)
 app.get('/api/auth/me', requireDB, authenticate, async (req, res) => {
   try {
     const user = await db.collection('users').findOne({ _id: new ObjectId(req.user.id) });
@@ -241,12 +247,10 @@ app.get('/api/auth/me', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/auth/register  – create a new user account (admin or employee)
 app.post('/api/auth/register', requireDB, async (req, res) => {
   try {
     const { username, password, confirmPassword, name, role } = req.body;
 
-    // Validation
     if (!username || !password || !name || !role) {
       return res.status(400).json({ error: 'username, password, name and role are all required.' });
     }
@@ -263,7 +267,6 @@ app.post('/api/auth/register', requireDB, async (req, res) => {
       return res.status(400).json({ error: 'role must be either "admin" or "employee".' });
     }
 
-    // Check username uniqueness
     const existing = await db.collection('users').findOne({ username: username.trim().toLowerCase() });
     if (existing) {
       return res.status(409).json({ error: 'Username is already taken. Please choose another.' });
@@ -280,7 +283,6 @@ app.post('/api/auth/register', requireDB, async (req, res) => {
 
     const result = await db.collection('users').insertOne(doc);
 
-    // Auto-issue a JWT so the user is logged in immediately after signup
     const token = jwt.sign(
       { id: result.insertedId.toString(), username: doc.username, name: doc.name, role: doc.role },
       JWT_SECRET,
@@ -292,7 +294,6 @@ app.post('/api/auth/register', requireDB, async (req, res) => {
       user: { id: result.insertedId.toString(), name: doc.name, role: doc.role, username: doc.username },
     });
   } catch (err) {
-    // Duplicate key (race condition safety net)
     if (err.code === 11000) {
       return res.status(409).json({ error: 'Username is already taken. Please choose another.' });
     }
@@ -302,10 +303,8 @@ app.post('/api/auth/register', requireDB, async (req, res) => {
 });
 
 // =============================================================================
-// ROUTE: NODES  –  Blueprint canvas nodes
+// ROUTE: NODES
 // =============================================================================
-
-// GET /api/nodes
 app.get('/api/nodes', requireDB, authenticate, async (req, res) => {
   try {
     const nodes = await db.collection('nodes').find({}).toArray();
@@ -317,7 +316,6 @@ app.get('/api/nodes', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/nodes  (admin only)
 app.post('/api/nodes', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     const { type, name, x, y } = req.body;
@@ -332,7 +330,6 @@ app.post('/api/nodes', requireDB, authenticate, requireAdmin, async (req, res) =
   }
 });
 
-// PUT /api/nodes/:id  (admin only) – rename or reposition
 app.put('/api/nodes/:id', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     const { name, x, y } = req.body;
@@ -352,12 +349,10 @@ app.put('/api/nodes/:id', requireDB, authenticate, requireAdmin, async (req, res
   }
 });
 
-// DELETE /api/nodes/:id  (admin only) – also removes attached connections
 app.delete('/api/nodes/:id', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     const id = req.params.id;
     await db.collection('nodes').deleteOne({ _id: new ObjectId(id) });
-    // Remove all connections that reference this node
     await db.collection('connections').deleteMany({ $or: [{ from: id }, { to: id }] });
     return res.json({ success: true });
   } catch (err) {
@@ -367,10 +362,8 @@ app.delete('/api/nodes/:id', requireDB, authenticate, requireAdmin, async (req, 
 });
 
 // =============================================================================
-// ROUTE: CONNECTIONS  –  Canvas edges
+// ROUTE: CONNECTIONS
 // =============================================================================
-
-// GET /api/connections
 app.get('/api/connections', requireDB, authenticate, async (req, res) => {
   try {
     const conns = await db.collection('connections').find({}).toArray();
@@ -382,13 +375,11 @@ app.get('/api/connections', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/connections  (admin only)
 app.post('/api/connections', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     const { from, to } = req.body;
     if (!from || !to) return res.status(400).json({ error: 'from and to node IDs are required.' });
 
-    // Prevent duplicate edges
     const exists = await db.collection('connections').findOne({
       $or: [{ from, to }, { from: to, to: from }]
     });
@@ -402,7 +393,6 @@ app.post('/api/connections', requireDB, authenticate, requireAdmin, async (req, 
   }
 });
 
-// DELETE /api/connections  (admin only) – body: { from, to }
 app.delete('/api/connections', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     const { from, to } = req.body;
@@ -415,10 +405,8 @@ app.delete('/api/connections', requireDB, authenticate, requireAdmin, async (req
 });
 
 // =============================================================================
-// ROUTE: TASKS  –  Task matrix
+// ROUTE: TASKS
 // =============================================================================
-
-// GET /api/tasks
 app.get('/api/tasks', requireDB, authenticate, async (req, res) => {
   try {
     const tasks = await db.collection('tasks').find({}).sort({ createdAt: 1 }).toArray();
@@ -430,7 +418,6 @@ app.get('/api/tasks', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/tasks  (admin only)
 app.post('/api/tasks', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     const { title, phase, deadline } = req.body;
@@ -445,17 +432,14 @@ app.post('/api/tasks', requireDB, authenticate, requireAdmin, async (req, res) =
   }
 });
 
-// PUT /api/tasks/:id  – toggle completion (both roles) or full update (admin)
 app.put('/api/tasks/:id', requireDB, authenticate, async (req, res) => {
   try {
     const { completed, completedOn, title, phase, deadline } = req.body;
     const update = {};
 
-    // Any role can toggle completion
     if (completed  !== undefined) update.completed  = completed;
     if (completedOn !== undefined) update.completedOn = completedOn;
 
-    // Only admins can edit title/phase/deadline
     if (req.user.role === 'admin') {
       if (title    !== undefined) update.title    = title;
       if (phase    !== undefined) update.phase    = phase;
@@ -473,7 +457,6 @@ app.put('/api/tasks/:id', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// DELETE /api/tasks/:id  (admin only)
 app.delete('/api/tasks/:id', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     await db.collection('tasks').deleteOne({ _id: new ObjectId(req.params.id) });
@@ -485,10 +468,8 @@ app.delete('/api/tasks/:id', requireDB, authenticate, requireAdmin, async (req, 
 });
 
 // =============================================================================
-// ROUTE: MESSAGES  –  Team chat
+// ROUTE: MESSAGES
 // =============================================================================
-
-// GET /api/messages
 app.get('/api/messages', requireDB, authenticate, async (req, res) => {
   try {
     const msgs = await db.collection('messages').find({}).sort({ createdAt: 1 }).toArray();
@@ -500,7 +481,6 @@ app.get('/api/messages', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/messages  (both roles)
 app.post('/api/messages', requireDB, authenticate, async (req, res) => {
   try {
     const { content } = req.body;
@@ -534,10 +514,8 @@ app.post('/api/messages', requireDB, authenticate, async (req, res) => {
 });
 
 // =============================================================================
-// ROUTE: FILES  –  Asset repository
+// ROUTE: FILES
 // =============================================================================
-
-// GET /api/files  – list metadata only (no base64 data in list response)
 app.get('/api/files', requireDB, authenticate, async (req, res) => {
   try {
     const files = await db.collection('files')
@@ -552,7 +530,6 @@ app.get('/api/files', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/files  – upload file (both roles)
 app.post('/api/files', requireDB, authenticate, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file provided.' });
@@ -592,7 +569,6 @@ app.post('/api/files', requireDB, authenticate, upload.single('file'), async (re
   }
 });
 
-// GET /api/files/:id/download  – stream file back as binary
 app.get('/api/files/:id/download', requireDB, authenticate, async (req, res) => {
   try {
     const file = await db.collection('files').findOne({ _id: new ObjectId(req.params.id) });
@@ -608,7 +584,6 @@ app.get('/api/files/:id/download', requireDB, authenticate, async (req, res) => 
   }
 });
 
-// DELETE /api/files/:id  (admin only)
 app.delete('/api/files/:id', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     await db.collection('files').deleteOne({ _id: new ObjectId(req.params.id) });
@@ -620,10 +595,8 @@ app.delete('/api/files/:id', requireDB, authenticate, requireAdmin, async (req, 
 });
 
 // =============================================================================
-// ROUTE: ACTIVITIES  –  Workspace event log
+// ROUTE: ACTIVITIES
 // =============================================================================
-
-// GET /api/activities
 app.get('/api/activities', requireDB, authenticate, async (req, res) => {
   try {
     const acts = await db.collection('activities').find({}).sort({ createdAt: -1 }).limit(50).toArray();
@@ -635,7 +608,6 @@ app.get('/api/activities', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/activities  – log a new event (both roles)
 app.post('/api/activities', requireDB, authenticate, async (req, res) => {
   try {
     const { user, action, tag } = req.body;
@@ -657,7 +629,6 @@ app.post('/api/activities', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// DELETE /api/activities  – clear all log entries (admin only)
 app.delete('/api/activities', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     await db.collection('activities').deleteMany({});
@@ -669,10 +640,8 @@ app.delete('/api/activities', requireDB, authenticate, requireAdmin, async (req,
 });
 
 // =============================================================================
-// ROUTE: DEADLINES  –  Phase deadline settings
+// ROUTE: DEADLINES
 // =============================================================================
-
-// GET /api/deadlines
 app.get('/api/deadlines', requireDB, authenticate, async (req, res) => {
   try {
     const doc = await db.collection('deadlines').findOne({});
@@ -685,10 +654,9 @@ app.get('/api/deadlines', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// PUT /api/deadlines  (admin only) – patch one or more phase values
 app.put('/api/deadlines', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
-    const updates = req.body; // e.g. { "phase-1": "2026-08-01" }
+    const updates = req.body;
     if (!updates || typeof updates !== 'object') {
       return res.status(400).json({ error: 'Request body must be a JSON object of phase -> date pairs.' });
     }
@@ -701,9 +669,8 @@ app.put('/api/deadlines', requireDB, authenticate, requireAdmin, async (req, res
 });
 
 // =============================================================================
-// ROUTE: ENV DRIFT – System Outline Config + Developer Pre-flight Checks
+// ROUTE: ENV DRIFT
 // =============================================================================
-
 const DEFAULT_ENV_CONFIG = `# DevEx Hub - System Environment Configuration
 # Managed by: Tech Lead Admin
 # Version: 1.0.0
@@ -735,20 +702,19 @@ package_managers:
 
 environment_variables:
   required:
-    - NODE_ENV
-    - DATABASE_URL
-    - JWT_SECRET
+- NODE_ENV
+- DATABASE_URL
+- JWT_SECRET
   optional:
-    - LOG_LEVEL
-    - PORT
-    - DEBUG
+- LOG_LEVEL
+- PORT
+- DEBUG
 
 os_compatibility:
-  - linux
-  - darwin
-  - windows`;
+- linux
+- darwin
+- windows`;
 
-// ── Semver helpers ────────────────────────────────────────────────────────────
 function cmpSemver(a, b) {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const av = a[i] || 0, bv = b[i] || 0;
@@ -758,7 +724,6 @@ function cmpSemver(a, b) {
   return 0;
 }
 
-// Checks if `version` (e.g. "v21.2.0") satisfies `requirement` (e.g. ">=18.0.0 <21.0.0")
 function checkVersionReq(version, requirement) {
   if (!version || !requirement) return { ok: true, detail: '' };
   const cleanVer  = version.replace(/^v/, '');
@@ -781,15 +746,12 @@ function checkVersionReq(version, requirement) {
   return { ok: true, detail: '' };
 }
 
-// Parse "required" value for a given runtime key from raw YAML/text content
 function parseRequirement(content, runtimeKey) {
-  // Matches blocks like:  node:\n    required: ">=18.0.0 <21.0.0"
   const re = new RegExp(`${runtimeKey}:[\\s\\S]*?required:\\s*["']?([^"'\\n]+)["']?`, 'm');
   const m   = content.match(re);
   return m ? m[1].trim() : null;
 }
 
-// GET /api/env/config
 app.get('/api/env/config', requireDB, authenticate, async (req, res) => {
   try {
     const doc = await db.collection('env_configs').findOne({}, { sort: { publishedAt: -1 } });
@@ -802,7 +764,6 @@ app.get('/api/env/config', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// PUT /api/env/config  (admin only)
 app.put('/api/env/config', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     const { content } = req.body;
@@ -813,7 +774,6 @@ app.put('/api/env/config', requireDB, authenticate, requireAdmin, async (req, re
       publishedBy: req.user.name,
       publishedAt: new Date(),
     };
-    // Keep only one authoritative config doc
     await db.collection('env_configs').deleteMany({});
     await db.collection('env_configs').insertOne(doc);
     return res.json({ success: true, ...doc });
@@ -823,7 +783,6 @@ app.put('/api/env/config', requireDB, authenticate, requireAdmin, async (req, re
   }
 });
 
-// GET /api/env/checks
 app.get('/api/env/checks', requireDB, authenticate, async (req, res) => {
   try {
     const checks = await db.collection('env_checks')
@@ -836,14 +795,12 @@ app.get('/api/env/checks', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// POST /api/env/checks – submit a developer pre-flight check
 app.post('/api/env/checks', requireDB, authenticate, async (req, res) => {
   try {
     const { targetProject, localEnv } = req.body;
     if (!targetProject || !localEnv)
       return res.status(400).json({ error: 'targetProject and localEnv are required.' });
 
-    // Load the current published config (fall back to default if none)
     const cfgDoc  = await db.collection('env_configs').findOne({}, { sort: { publishedAt: -1 } });
     const content = cfgDoc ? cfgDoc.content : DEFAULT_ENV_CONFIG;
 
@@ -879,7 +836,6 @@ app.post('/api/env/checks', requireDB, authenticate, async (req, res) => {
   }
 });
 
-// DELETE /api/env/checks/:id  (admin only)
 app.delete('/api/env/checks/:id', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     await db.collection('env_checks').deleteOne({ _id: new ObjectId(req.params.id) });
@@ -890,7 +846,6 @@ app.delete('/api/env/checks/:id', requireDB, authenticate, requireAdmin, async (
   }
 });
 
-// DELETE /api/env/checks  (admin only) – clear entire log
 app.delete('/api/env/checks', requireDB, authenticate, requireAdmin, async (req, res) => {
   try {
     await db.collection('env_checks').deleteMany({});
@@ -902,19 +857,22 @@ app.delete('/api/env/checks', requireDB, authenticate, requireAdmin, async (req,
 });
 
 // =============================================================================
-// START SERVER
+// START SERVER (Local dev only) & EXPORT FOR VERCEL
 // =============================================================================
-connectDB()
-  .then(() => {
-    app.listen(PORT, () => {
-      console.log(`\n🚀  DevEx Hub API running on http://localhost:${PORT}`);
-      console.log(`    Health check: http://localhost:${PORT}/api/health\n`);
+if (process.env.VERCEL !== '1') {
+  connectDB()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`\n🚀  DevEx Hub API running on http://localhost:${PORT}`);
+        console.log(`    Health check: http://localhost:${PORT}/api/health\n`);
+      });
+    })
+    .catch((err) => {
+      console.error('❌  Failed to connect to MongoDB:', err.message);
+      app.listen(PORT, () => {
+        console.log(`⚠️   Server started WITHOUT database on http://localhost:${PORT}`);
+      });
     });
-  })
-  .catch((err) => {
-    console.error('❌  Failed to connect to MongoDB:', err.message);
-    // Start server anyway so health endpoint can respond with DB status
-    app.listen(PORT, () => {
-      console.log(`⚠️   Server started WITHOUT database on http://localhost:${PORT}`);
-    });
-  });
+}
+
+module.exports = app;
